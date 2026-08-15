@@ -1,5 +1,4 @@
 import "pkg:/source/enums/ColorPalette.bs"
-import "pkg:/source/enums/PosterLoadStatus.bs"
 import "pkg:/source/utils/misc.bs"
 
 sub init()
