@@ -15,6 +15,7 @@
       focusBitmapUri="pkg:/images/white.9.png"
       showPastTimeScreen="true"
     />
+    <Timer id="programDetailsDebounce" duration="0.2" repeat="false" />
     <Animation id="gridMoveAnimation" duration="1" repeat="false" easeFunction="outQuad">
       <Vector2DFieldInterpolator id="gridMoveAnimationPosition" key="[0.0, 0.5]" fieldToInterp="scheduleGrid.translation" />
     </Animation>

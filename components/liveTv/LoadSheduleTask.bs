@@ -6,18 +6,20 @@ sub init()
 end sub
 
 sub loadSchedule()
-
-    results = []
+    input = m.top.getFields()
+    requestId = input.requestId
+    results = createObject("roSGNode", "ContentNode")
+    rowsByChannelId = {}
 
     params = {
-        UserId: m.global.session.user.id,
+        UserId: input.userId,
         SortBy: "startDate",
         EnableImages: false,
         EnableTotalRecordCount: false,
         EnableUserData: false,
-        channelIds: m.top.channelIds,
-        MaxStartDate: m.top.endTime,
-        MinEndDate: m.top.startTime
+        channelIds: input.channelIds,
+        MaxStartDate: input.endTime,
+        MinEndDate: input.startTime
     }
 
     url = "LiveTv/Programs"
@@ -25,26 +27,33 @@ sub loadSchedule()
     resp = APIRequest(url)
     data = postJson(resp, FormatJson(params))
 
-    if data = invalid
+    if not isValid(data) or not isValid(data.Items)
+        m.top.completedRequestId = requestId
         m.top.schedule = results
         return
     end if
 
-    results = []
-
     for each item in data.Items
+        channelId = item.ChannelId
+        row = rowsByChannelId[channelId]
+        if not isValid(row)
+            row = createObject("roSGNode", "ContentNode")
+            row.id = channelId
+            rowsByChannelId[channelId] = row
+            results.appendChild(row)
+        end if
+
         program = createObject("roSGNode", "ScheduleProgramData")
-        program.json = item
+        program.callFunc("setFieldsFromJson", item)
         ' Are we currently recording this program?
-        if program.json.TimerId <> invalid and program.json.TimerId <> ""
+        if program.timerId <> ""
             program.hdSmallIconUrl = "pkg:/images/red.png"
         else
             program.hdSmallIconUrl = invalid
         end if
-        results.push(program)
+        row.appendChild(program)
     end for
 
-
+    m.top.completedRequestId = requestId
     m.top.schedule = results
-
 end sub

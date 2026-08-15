@@ -2,33 +2,39 @@ import "pkg:/source/enums/ColorPalette.bs"
 import "pkg:/source/enums/KeyCode.bs"
 import "pkg:/source/enums/String.bs"
 import "pkg:/source/enums/TaskControl.bs"
+import "pkg:/source/enums/TimerControl.bs"
 import "pkg:/source/utils/misc.bs"
 
 sub init()
     m.state = TaskControl.RUN
-    m.channelScheduleLimit = 50
-    m.channelScheduleLoadedCount = 0
-
+    m.channelScheduleBatchSize = 25
+    m.scheduleWindowSeconds = 6 * 60 * 60
+    m.schedulePrefetchSeconds = 2 * 60 * 60
+    m.guideGeneration = 0
+    m.nextScheduleRequestId = 0
+    m.nextProgramDetailsRequestId = 0
+    m.activeScheduleRequestId = -1
+    m.activeProgramDetailsRequestId = -1
+    m.isLoadingScheduleWindow = false
     m.EPGLaunchCompleteSignaled = false
+
     m.scheduleGrid = m.top.findNode("scheduleGrid")
     m.detailsPane = m.top.findNode("detailsPane")
+    m.programDetailsDebounce = m.top.findNode("programDetailsDebounce")
+    m.programDetailsDebounce.observeField("fire", "requestPendingProgramDetails")
 
     m.gridData = createObject("roSGNode", "ContentNode")
     m.scheduleGrid.content = m.gridData
+    resetGuideDates()
 
     m.detailsPane.observeField("watchSelectedChannel", "onWatchChannelSelected")
     m.detailsPane.observeField("recordSelectedChannel", "onRecordChannelSelected")
     m.detailsPane.observeField("recordSeriesSelectedChannel", "onRecordSeriesChannelSelected")
-    m.gridStartDate = CreateObject("roDateTime")
-    m.scheduleGrid.contentStartTime = m.gridStartDate.AsSeconds() - 1800
-    m.gridEndDate = createObject("roDateTime")
-    m.gridEndDate.FromSeconds(m.gridStartDate.AsSeconds() + (24 * 60 * 60))
 
     m.scheduleGrid.observeField("programFocused", "onProgramFocused")
     m.scheduleGrid.observeField("programSelected", "onProgramSelected")
     m.scheduleGrid.observeField("leftEdgeTargetTime", "onGridScrolled")
     m.scheduleGrid.channelInfoWidth = 350
-
     m.scheduleGrid.focusBitmapBlendColor = chainLookupReturn(m.global.session, "user.settings.colorCursor", ColorPalette.HIGHLIGHT)
     m.scheduleGrid.programTitleFocusedColor = ColorPalette.WHITE
     m.scheduleGrid.timeLabelColor = ColorPalette.LIGHTGREY
@@ -37,236 +43,388 @@ sub init()
     m.gridMoveAnimation = m.top.findNode("gridMoveAnimation")
     m.gridMoveAnimationPosition = m.top.findNode("gridMoveAnimationPosition")
 
+    userId = m.global.session.user.id
+
     m.LoadChannelsTask = createObject("roSGNode", "LoadChannelsTask")
+    m.LoadChannelsTask.userId = userId
     m.LoadChannelsTask.observeField("channels", "onChannelListLoaded")
+    m.LoadChannelsTask.observeField("state", "onChannelTaskStateChanged")
 
     m.LoadScheduleTask = createObject("roSGNode", "LoadScheduleTask")
-    m.LoadScheduleTask.startTime = m.gridStartDate.ToISOString()
-    m.LoadScheduleTask.endTime = m.gridEndDate.ToISOString()
+    m.LoadScheduleTask.userId = userId
+    m.LoadScheduleTask.observeField("schedule", "onScheduleLoaded")
+    m.LoadScheduleTask.observeField("state", "onScheduleTaskStateChanged")
 
     m.LoadProgramDetailsTask = createObject("roSGNode", "LoadProgramDetailsTask")
+    m.LoadProgramDetailsTask.userId = userId
+    m.LoadProgramDetailsTask.retainJson = false
     m.LoadProgramDetailsTask.observeField("programDetails", "onProgramDetailsLoaded")
+    m.LoadProgramDetailsTask.observeField("state", "onProgramDetailsTaskStateChanged")
 
-    m.loadedChannels = {}
+    m.RecordProgramTask = createObject("roSGNode", "RecordProgramTask")
+    m.RecordProgramTask.observeField("recordOperationDone", "onRecordOperationDone")
 
     m.top.filter = "All"
-
-    loadChannelList()
-
     m.top.lastFocus = m.scheduleGrid
-
+    reloadGuide()
 end sub
 
-sub loadChannelList()
+sub resetGuideDates()
+    m.gridStartDate = createObject("roDateTime")
+    m.scheduleGrid.contentStartTime = m.gridStartDate.AsSeconds() - 1800
+    m.gridEndDate = createObject("roDateTime")
+    m.gridEndDate.FromSeconds(m.gridStartDate.AsSeconds() + m.scheduleWindowSeconds)
+end sub
+
+sub reloadGuide()
     if not isStringEqual(m.state, TaskControl.RUN) then return
+
+    m.guideGeneration++
+    m.isLoadingScheduleWindow = false
+    m.activeScheduleRequestId = -1
+    m.activeProgramDetailsRequestId = -1
+    m.pendingProgramDetails = invalid
+    m.programDetailsDebounce.control = TimerControl.STOP
+
+    m.channelLoadPending = true
+    if isStringEqual(m.LoadChannelsTask.state, TaskControl.RUN)
+        m.LoadChannelsTask.control = TaskControl.STOP
+    end if
+    if isStringEqual(m.LoadScheduleTask.state, TaskControl.RUN) then m.LoadScheduleTask.control = TaskControl.STOP
+    if isStringEqual(m.LoadProgramDetailsTask.state, TaskControl.RUN) then m.LoadProgramDetailsTask.control = TaskControl.STOP
+
+    resetGuideDates()
+    m.scheduleGrid.jumpToChannel = 0
+    m.scheduleGrid.showLoadingDataFeedback = true
+    m.gridData = createObject("roSGNode", "ContentNode")
+    m.scheduleGrid.content = m.gridData
+    m.detailsPane.channel = invalid
+    m.detailsPane.programDetails = invalid
+    m.top.watchChannel = invalid
+    m.top.focusedChannel = invalid
+    m.channelIdList = []
+    m.channelIndex = {}
+
     startLoadingSpinner()
-    m.LoadChannelsTask.observeField("channels", "onChannelListLoaded")
+    startPendingChannelLoad()
+end sub
+
+sub startPendingChannelLoad()
+    if not isStringEqual(m.state, TaskControl.RUN) then return
+    if not m.channelLoadPending then return
+    if isStringEqual(m.LoadChannelsTask.state, TaskControl.RUN) then return
+
+    m.channelLoadPending = false
+    m.LoadChannelsTask.requestId = m.guideGeneration
     m.LoadChannelsTask.control = TaskControl.RUN
 end sub
 
+sub onChannelTaskStateChanged()
+    if isStringEqual(m.LoadChannelsTask.state, TaskControl.STOP)
+        startPendingChannelLoad()
+    end if
+end sub
+
 sub onFilterSet()
-    ' Do nothing if the selected filter didn't change
     if not isValid(m.top.filter) then return
     if isStringEqual(m.LoadChannelsTask.filter, m.top.filter) then return
 
-    m.scheduleGrid.jumpToChannel = 0
-
-    if m.LoadChannelsTask.state = TaskControl.RUN then m.LoadChannelsTask.control = TaskControl.STOP
-
     m.LoadChannelsTask.filter = m.top.filter
-
-    m.gridData = createObject("roSGNode", "ContentNode")
-    m.scheduleGrid.content = m.gridData
-
-    m.LoadChannelsTask.channels = []
-    m.LoadScheduleTask.schedule = []
-    m.LoadScheduleTask.channelIds = string.EMPTY
-
-    m.loadedChannels = {}
-    m.channelIdList = []
-    m.channelIndex = {}
-
-    loadChannelList()
+    reloadGuide()
 end sub
 
-'Voice Search set
 sub onSearchTermSet()
-    m.scheduleGrid.jumpToChannel = 0
-    'Reset filter if user says all
-    if isStringEqual(m.top.searchTerm, tr("all")) or isStringEqual(m.LoadChannelsTask.searchTerm, tr("all"))
-        m.top.searchTerm = " "
-        m.LoadChannelsTask.searchTerm = " "
-        'filter if the searterm is not invalid
-    else if isValid(m.top.searchTerm) and not isStringEqual(m.LoadChannelsTask.searchTerm, m.top.searchTerm)
-        if m.LoadChannelsTask.state = TaskControl.RUN then m.LoadChannelsTask.control = TaskControl.STOP
-        m.LoadChannelsTask.searchTerm = m.top.searchTerm
-    end if
+    searchTerm = m.top.searchTerm
+    if isStringEqual(searchTerm, tr("all")) then searchTerm = string.EMPTY
+    if isStringEqual(m.LoadChannelsTask.searchTerm, searchTerm) then return
 
-    m.gridData.removeChildren(m.gridData.getChildren(-1, 0))
-    m.channelScheduleLoadedCount = 0
-    m.loadedChannels = {}
-    m.channelIdList = []
-    m.channelIndex = {}
-
-    loadChannelList()
+    m.LoadChannelsTask.searchTerm = searchTerm
+    reloadGuide()
 end sub
 
-' List of channels loaded
 sub onChannelListLoaded()
-    m.LoadChannelsTask.control = TaskControl.STOP
-    m.LoadChannelsTask.unobserveField("channels")
+    if not isStringEqual(m.state, TaskControl.RUN) then return
+    if m.LoadChannelsTask.completedRequestId <> m.guideGeneration then return
 
-    counter = 0
+    channelRoot = m.LoadChannelsTask.channels
+    if not isValid(channelRoot) then return
+
+    m.gridData = channelRoot
+    m.scheduleGrid.content = m.gridData
     m.channelIdList = []
     m.channelIndex = {}
 
-    'if search returns no channels
-    if m.LoadChannelsTask.channels.count() = 0
-        stopLoadingSpinner()
+    channels = channelRoot.getChildren(-1, 0)
+    if channels.count() = 0
+        finishInitialGuideLoad()
         return
     end if
 
-    for each item in m.LoadChannelsTask.channels
-        m.gridData.appendChild(item)
-        m.channelIndex[item.Id] = counter
-        m.channelIdList.push(item.Id)
-        counter++
+    for index = 0 to channels.count() - 1
+        channel = channels[index]
+        m.channelIndex[channel.Id] = index
+        m.channelIdList.push(channel.Id)
     end for
 
-    loadScheduleData()
-
-    if m.EPGLaunchCompleteSignaled = false
-        m.top.signalBeacon("EPGLaunchComplete") ' Required Roku Performance monitoring
-        m.EPGLaunchCompleteSignaled = true
-    end if
-
-    m.LoadChannelsTask.channels = []
+    startScheduleWindow(m.gridStartDate.ToISOString(), m.gridEndDate.ToISOString(), true)
 end sub
 
-sub loadScheduleData()
-    if not isStringEqual(m.state, TaskControl.RUN) then return
-    m.LoadScheduleTask.control = TaskControl.STOP
+sub startScheduleWindow(startTime as string, endTime as string, isInitial as boolean)
+    m.scheduleWindowStartTime = startTime
+    m.scheduleWindowEndTime = endTime
+    m.currentScheduleWindowIsInitial = isInitial
+    m.nextChannelIndex = 0
+    m.isLoadingScheduleWindow = true
+    loadNextScheduleBatch()
+end sub
 
-    m.LoadScheduleTask.observeField("schedule", "onScheduleLoaded")
+sub loadNextScheduleBatch()
+    if not isStringEqual(m.state, TaskControl.RUN) or not m.isLoadingScheduleWindow then return
+    if isStringEqual(m.LoadScheduleTask.state, TaskControl.RUN) then return
 
-    startingIndex = m.channelScheduleLoadedCount >= 1 ? m.channelScheduleLoadedCount - 1 : 0
+    channelCount = m.channelIdList.count()
+    if m.nextChannelIndex >= channelCount
+        finishScheduleWindow()
+        return
+    end if
 
-    m.LoadScheduleTask.channelIds = m.channelIdList.slice(startingIndex, startingIndex + m.channelScheduleLimit).join(", ")
+    batchEndIndex = m.nextChannelIndex + m.channelScheduleBatchSize
+    if batchEndIndex > channelCount then batchEndIndex = channelCount
+
+    channelIds = m.channelIdList.slice(m.nextChannelIndex, batchEndIndex)
+    if channelIds.count() = 0
+        finishScheduleWindow()
+        return
+    end if
+
+    m.nextScheduleRequestId++
+    m.activeScheduleRequestId = m.nextScheduleRequestId
+    m.activeScheduleGeneration = m.guideGeneration
+    m.activeBatchEndIndex = batchEndIndex
+
+    m.LoadScheduleTask.setFields({
+        requestId: m.activeScheduleRequestId,
+        channelIds: channelIds.join(","),
+        startTime: m.scheduleWindowStartTime,
+        endTime: m.scheduleWindowEndTime
+    })
     m.LoadScheduleTask.control = TaskControl.RUN
-
-    m.channelScheduleLimit = 500
 end sub
 
-' When LoadScheduleTask completes (initial or more data) and we have a schedule to display
 sub onScheduleLoaded()
-    m.LoadScheduleTask.unobserveField("schedule")
+    if not isStringEqual(m.state, TaskControl.RUN) then return
+    if m.LoadScheduleTask.completedRequestId <> m.activeScheduleRequestId then return
+    if m.activeScheduleGeneration <> m.guideGeneration then return
 
-    ' make sure we actually have a schedule (i.e. filter by favorites, but no channels have been favorited)
-    if m.scheduleGrid.content.GetChildCount() <= 0
-        return
+    scheduleRoot = m.LoadScheduleTask.schedule
+    appendedProgramCount = 0
+    if isValid(scheduleRoot)
+        for each scheduleRow in scheduleRoot.getChildren(-1, 0)
+            channelIndex = m.channelIndex[scheduleRow.id]
+            if not isValid(channelIndex) then continue for
+
+            channel = m.gridData.getChild(channelIndex)
+            if not isValid(channel) then continue for
+
+            programs = scheduleRow.getChildren(-1, 0)
+            if programs.count() > 0
+                programsToAppend = []
+                lastProgramId = ""
+                if channel.getChildCount() > 0
+                    lastProgramId = channel.getChild(channel.getChildCount() - 1).Id
+                end if
+
+                for each program in programs
+                    if program.Id <> lastProgramId
+                        programsToAppend.push(program)
+                        lastProgramId = program.Id
+                    end if
+                end for
+
+                if programsToAppend.count() > 0
+                    channel.appendChildren(programsToAppend)
+                    appendedProgramCount += programsToAppend.count()
+                end if
+            end if
+        end for
     end if
 
-    for each item in m.LoadScheduleTask.schedule
-        channel = m.scheduleGrid.content.GetChild(m.channelIndex[item.ChannelId])
-        if not isValid(channel) then continue for
+    m.nextChannelIndex = m.activeBatchEndIndex
 
-        if channel.PosterUrl <> ""
-            item.channelLogoUri = channel.PosterUrl
-        end if
+    if not m.currentScheduleWindowIsInitial or appendedProgramCount > 0
+        m.scheduleGrid.showLoadingDataFeedback = false
+    end if
 
-        if channel.Title <> ""
-            item.channelName = channel.Title
-        end if
+    if m.currentScheduleWindowIsInitial and appendedProgramCount > 0
+        finishInitialGuideLoad()
+    end if
 
-        channel.appendChild(item)
+    if not isStringEqual(m.LoadScheduleTask.state, TaskControl.RUN)
+        loadNextScheduleBatch()
+    end if
+end sub
 
-        m.loadedChannels[item.ChannelId] = 1
-    end for
+sub onScheduleTaskStateChanged()
+    if isStringEqual(m.LoadScheduleTask.state, TaskControl.STOP) and m.isLoadingScheduleWindow
+        loadNextScheduleBatch()
+    end if
+end sub
 
+sub finishScheduleWindow()
+    wasInitial = m.currentScheduleWindowIsInitial
+    m.isLoadingScheduleWindow = false
     m.scheduleGrid.showLoadingDataFeedback = false
+    stopLoadingSpinner()
 
+    if wasInitial then finishInitialGuideLoad()
+    maybeExtendScheduleWindow()
+end sub
+
+sub finishInitialGuideLoad()
+    m.scheduleGrid.showLoadingDataFeedback = false
     group = m.global.sceneManager.callFunc("getActiveScene")
     group.lastFocus = m.scheduleGrid
     stopLoadingSpinner()
 
-    m.channelScheduleLoadedCount = m.loadedChannels.count()
-
-    m.LoadScheduleTask.schedule = invalid
-
-    if m.LoadChannelsTask.totalRecordCount > m.channelScheduleLoadedCount
-        loadScheduleData()
+    if not m.EPGLaunchCompleteSignaled
+        m.top.signalBeacon("EPGLaunchComplete")
+        m.EPGLaunchCompleteSignaled = true
     end if
+end sub
+
+sub maybeExtendScheduleWindow()
+    if not isStringEqual(m.state, TaskControl.RUN) then return
+    if m.isLoadingScheduleWindow then return
+    if m.channelIdList.count() = 0 then return
+    if m.scheduleGrid.leftEdgeTargetTime + m.schedulePrefetchSeconds <= m.gridEndDate.AsSeconds() then return
+
+    nextStartDate = createObject("roDateTime")
+    nextStartDate.FromSeconds(m.gridEndDate.AsSeconds())
+    nextEndDate = createObject("roDateTime")
+    nextEndDate.FromSeconds(m.gridEndDate.AsSeconds() + m.scheduleWindowSeconds)
+    m.gridEndDate.FromSeconds(nextEndDate.AsSeconds())
+    startScheduleWindow(nextStartDate.ToISOString(), nextEndDate.ToISOString(), false)
+end sub
+
+sub onGridScrolled()
+    maybeExtendScheduleWindow()
 end sub
 
 sub onProgramFocused()
     m.top.watchChannel = invalid
+    focusDetails = m.scheduleGrid.programFocusedDetails
 
-    ' Make sure we have channels (i.e. filter set to favorite yet there are none)
-    if m.scheduleGrid.content.getChildCount() <= 0
-        channel = invalid
-    else
-        channel = m.scheduleGrid.content.GetChild(m.scheduleGrid.programFocusedDetails.focusChannelIndex)
-    end if
-
-    m.detailsPane.channel = channel
-    m.top.focusedChannel = channel
-
-    ' Exit if Channels not yet loaded
-
-    if channel = invalid or channel.getChildCount() = 0
+    if not isValid(focusDetails) or m.gridData.getChildCount() = 0
+        m.detailsPane.channel = invalid
         m.detailsPane.programDetails = invalid
         return
     end if
 
-    prog = channel.GetChild(m.scheduleGrid.programFocusedDetails.focusIndex)
+    channel = m.gridData.getChild(focusDetails.focusChannelIndex)
+    m.detailsPane.channel = channel
+    m.top.focusedChannel = channel
 
-    if prog <> invalid and prog.fullyLoaded = false
-        m.LoadProgramDetailsTask.programId = prog.Id
-        m.LoadProgramDetailsTask.channelIndex = m.scheduleGrid.programFocusedDetails.focusChannelIndex
-        m.LoadProgramDetailsTask.programIndex = m.scheduleGrid.programFocusedDetails.focusIndex
-        m.LoadProgramDetailsTask.control = "RUN"
+    if not isValid(channel) or channel.getChildCount() = 0
+        m.detailsPane.programDetails = invalid
+        return
     end if
 
-    m.detailsPane.programDetails = prog
+    program = channel.getChild(focusDetails.focusIndex)
+    m.detailsPane.programDetails = program
+    if not isValid(program) or program.fullyLoaded
+        m.pendingProgramDetails = invalid
+        m.programDetailsDebounce.control = TimerControl.STOP
+        return
+    end if
+
+    m.pendingProgramDetails = {
+        programId: program.Id,
+        channelIndex: focusDetails.focusChannelIndex,
+        programIndex: focusDetails.focusIndex,
+        generation: m.guideGeneration
+    }
+    m.programDetailsDebounce.control = TimerControl.STOP
+    m.programDetailsDebounce.control = TimerControl.START
 end sub
 
-' Update the Program Details with full information
-sub onProgramDetailsLoaded()
+sub requestPendingProgramDetails()
     if not isStringEqual(m.state, TaskControl.RUN) then return
+    pending = m.pendingProgramDetails
+    if not isValid(pending) or pending.generation <> m.guideGeneration then return
+    if isStringEqual(m.LoadProgramDetailsTask.state, TaskControl.RUN) then return
 
-    if m.LoadProgramDetailsTask.programDetails = invalid then return
-    channel = m.scheduleGrid.content.GetChild(m.LoadProgramDetailsTask.programDetails.channelIndex)
-
-    ' If TV Show does not have its own image, use the channel logo
-    if m.LoadProgramDetailsTask.programDetails.PosterUrl = invalid or m.LoadProgramDetailsTask.programDetails.PosterUrl = ""
-        m.LoadProgramDetailsTask.programDetails.PosterUrl = channel.PosterUrl
+    channel = m.gridData.getChild(pending.channelIndex)
+    if not isValid(channel) then return
+    program = channel.getChild(pending.programIndex)
+    if not isValid(program) or program.Id <> pending.programId or program.fullyLoaded
+        m.pendingProgramDetails = invalid
+        return
     end if
 
-    channel.ReplaceChild(m.LoadProgramDetailsTask.programDetails, m.LoadProgramDetailsTask.programDetails.programIndex)
-    m.LoadProgramDetailsTask.programDetails = invalid
+    m.nextProgramDetailsRequestId++
+    m.activeProgramDetailsRequestId = m.nextProgramDetailsRequestId
+    m.activeProgramDetailsGeneration = m.guideGeneration
+    m.LoadProgramDetailsTask.setFields({
+        requestId: m.activeProgramDetailsRequestId,
+        programId: pending.programId,
+        channelIndex: pending.channelIndex,
+        programIndex: pending.programIndex
+    })
+    m.pendingProgramDetails = invalid
+    m.LoadProgramDetailsTask.control = TaskControl.RUN
+end sub
+
+sub onProgramDetailsTaskStateChanged()
+    if isStringEqual(m.LoadProgramDetailsTask.state, TaskControl.STOP)
+        requestPendingProgramDetails()
+    end if
+end sub
+
+sub onProgramDetailsLoaded()
+    if not isStringEqual(m.state, TaskControl.RUN) then return
+    if m.LoadProgramDetailsTask.completedRequestId <> m.activeProgramDetailsRequestId then return
+    if m.activeProgramDetailsGeneration <> m.guideGeneration then return
+
+    program = m.LoadProgramDetailsTask.programDetails
+    if not isValid(program) then return
+
+    channel = m.gridData.getChild(program.channelIndex)
+    if not isValid(channel) then return
+    existingProgram = channel.getChild(program.programIndex)
+    if not isValid(existingProgram) or existingProgram.Id <> program.Id then return
+
+    if program.PosterUrl = invalid or program.PosterUrl = ""
+        program.PosterUrl = channel.PosterUrl
+    end if
+
+    channel.replaceChild(program, program.programIndex)
+
+    focusDetails = m.scheduleGrid.programFocusedDetails
+    if isValid(focusDetails) and focusDetails.focusChannelIndex = program.channelIndex and focusDetails.focusIndex = program.programIndex
+        m.detailsPane.programDetails = program
+    end if
     m.scheduleGrid.showLoadingDataFeedback = false
 end sub
 
 sub onProgramSelected()
-    ' If there is no program data - view the channel
     if m.detailsPane.programDetails = invalid
-        m.top.watchChannel = m.scheduleGrid.content.GetChild(m.scheduleGrid.programFocusedDetails.focusChannelIndex)
+        focusDetails = m.scheduleGrid.programFocusedDetails
+        if isValid(focusDetails)
+            m.top.watchChannel = m.gridData.getChild(focusDetails.focusChannelIndex)
+        end if
         return
     end if
 
-    ' Move Grid Down
     focusProgramDetails(true)
 end sub
 
-' Move the TV Guide Grid down or up depending whether details are selected
-sub focusProgramDetails(setFocused)
+sub focusProgramDetails(setFocused as boolean)
+    height = m.detailsPane.height
+    if height < 400 then height = 400
+    height += 240
 
-    h = m.detailsPane.height
-    if h < 400 then h = 400
-    h = h + 160 + 80
-
-    if setFocused = true
-        m.gridMoveAnimationPosition.keyValue = [[0, 600], [0, h]]
+    if setFocused
+        m.gridMoveAnimationPosition.keyValue = [[0, 600], [0, height]]
         m.detailsPane.setFocus(true)
         group = m.global.sceneManager.callFunc("getActiveScene")
         group.lastFocus = m.detailsPane
@@ -274,7 +432,7 @@ sub focusProgramDetails(setFocused)
         m.top.lastFocus = m.detailsPane
     else
         m.detailsPane.hasFocus = false
-        m.gridMoveAnimationPosition.keyValue = [[0, h], [0, 600]]
+        m.gridMoveAnimationPosition.keyValue = [[0, height], [0, 600]]
         m.scheduleGrid.setFocus(true)
         group = m.global.sceneManager.callFunc("getActiveScene")
         group.lastFocus = m.scheduleGrid
@@ -284,107 +442,83 @@ sub focusProgramDetails(setFocused)
     m.gridMoveAnimation.control = "start"
 end sub
 
-' Handle user selecting "Watch Channel" from Program Details
 sub onWatchChannelSelected()
-    if m.detailsPane.watchSelectedChannel = false then return
-
-    ' Set focus back to grid before showing channel, to ensure grid has focus when we return
+    if not m.detailsPane.watchSelectedChannel then return
     focusProgramDetails(false)
-
     m.top.watchChannel = m.detailsPane.channel
 end sub
 
-' As user scrolls grid, check if more data requries to be loaded
-sub onGridScrolled()
-    ' If we're within 12 hours of end of grid, load next 24hrs of data
-    if m.scheduleGrid.leftEdgeTargetTime + (12 * 60 * 60) > m.gridEndDate.AsSeconds()
-
-        ' Ensure the task is not already (still) running,
-        if m.LoadScheduleTask.state <> "run"
-            m.LoadScheduleTask.startTime = m.gridEndDate.ToISOString()
-            m.gridEndDate.FromSeconds(m.gridEndDate.AsSeconds() + (24 * 60 * 60))
-            m.LoadScheduleTask.endTime = m.gridEndDate.ToISOString()
-            m.LoadScheduleTask.control = "RUN"
-        end if
-    end if
-end sub
-
-' Handle user selecting "Record Channel" from Program Details
 sub onRecordChannelSelected()
-    if m.detailsPane.recordSelectedChannel = false then return
-
-    ' Set focus back to grid before showing channel, to ensure grid has focus when we return
-    focusProgramDetails(false)
-
-    m.scheduleGrid.showLoadingDataFeedback = true
-
-    m.RecordProgramTask = createObject("roSGNode", "RecordProgramTask")
-    m.RecordProgramTask.programDetails = m.detailsPane.programDetails
-    m.RecordProgramTask.recordSeries = false
-    m.RecordProgramTask.observeField("recordOperationDone", "onRecordOperationDone")
-    m.RecordProgramTask.control = "RUN"
+    if not m.detailsPane.recordSelectedChannel then return
+    startRecordOperation(false)
 end sub
 
-' Handle user selecting "Record Series" from Program Details
 sub onRecordSeriesChannelSelected()
-    if m.detailsPane.recordSeriesSelectedChannel = false then return
+    if not m.detailsPane.recordSeriesSelectedChannel then return
+    startRecordOperation(true)
+end sub
 
-    ' Set focus back to grid before showing channel, to ensure grid has focus when we return
+sub startRecordOperation(recordSeries as boolean)
+    program = m.detailsPane.programDetails
+    if not isValid(program) or isStringEqual(m.RecordProgramTask.state, TaskControl.RUN) then return
+
     focusProgramDetails(false)
-
     m.scheduleGrid.showLoadingDataFeedback = true
-
-    m.RecordProgramTask = createObject("roSGNode", "RecordProgramTask")
-    m.RecordProgramTask.programDetails = m.detailsPane.programDetails
-    m.RecordProgramTask.recordSeries = true
-    m.RecordProgramTask.observeField("recordOperationDone", "onRecordOperationDone")
-    m.RecordProgramTask.control = "RUN"
+    m.RecordProgramTask.setFields({
+        programId: program.Id,
+        timerId: program.timerId,
+        seriesTimerId: program.seriesTimerId,
+        recordSeries: recordSeries,
+        operationSucceeded: false,
+        recordOperationDone: false
+    })
+    m.RecordProgramTask.control = TaskControl.RUN
 end sub
 
 sub onRecordOperationDone()
-    if m.RecordProgramTask.recordSeries = true and m.LoadScheduleTask.state <> "run"
-        m.LoadScheduleTask.control = "RUN"
-    else
-        ' This reloads just the details for the currently selected program, so that we don't have to
-        ' reload the entire grid...
-        channel = m.scheduleGrid.content.GetChild(m.scheduleGrid.programFocusedDetails.focusChannelIndex)
-        prog = channel.GetChild(m.scheduleGrid.programFocusedDetails.focusIndex)
-        m.LoadProgramDetailsTask.programId = prog.Id
-        m.LoadProgramDetailsTask.channelIndex = m.scheduleGrid.programFocusedDetails.focusChannelIndex
-        m.LoadProgramDetailsTask.programIndex = m.scheduleGrid.programFocusedDetails.focusIndex
-        m.LoadProgramDetailsTask.control = "RUN"
-    end if
+    if not isStringEqual(m.state, TaskControl.RUN) then return
+    if not m.RecordProgramTask.recordOperationDone then return
+    m.scheduleGrid.showLoadingDataFeedback = false
+    if not m.RecordProgramTask.operationSucceeded then return
+
+    focusDetails = m.scheduleGrid.programFocusedDetails
+    if not isValid(focusDetails) then return
+    channel = m.gridData.getChild(focusDetails.focusChannelIndex)
+    if not isValid(channel) then return
+    program = channel.getChild(focusDetails.focusIndex)
+    if not isValid(program) then return
+
+    program.fullyLoaded = false
+    m.pendingProgramDetails = {
+        programId: program.Id,
+        channelIndex: focusDetails.focusChannelIndex,
+        programIndex: focusDetails.focusIndex,
+        generation: m.guideGeneration
+    }
+    requestPendingProgramDetails()
 end sub
 
 function onKeyEvent(key as string, press as boolean) as boolean
     if not press then return false
 
-    detailsGrp = m.top.findNode("detailsPane")
-    gridGrp = m.top.findNode("scheduleGrid")
-
     if isStringEqual(key, KeyCode.BACK)
-        if detailsGrp.isInFocusChain()
+        if m.detailsPane.isInFocusChain()
             focusProgramDetails(false)
-            detailsGrp.setFocus(false)
-            gridGrp.setFocus(true)
-            group = m.global.sceneManager.callFunc("getActiveScene")
-            group.lastFocus = gridGrp
             return true
         end if
 
         m.state = TaskControl.STOP
-
+        m.channelLoadPending = false
+        m.isLoadingScheduleWindow = false
+        m.pendingProgramDetails = invalid
+        m.programDetailsDebounce.control = TimerControl.STOP
         m.LoadChannelsTask.control = TaskControl.STOP
         m.LoadScheduleTask.control = TaskControl.STOP
+        m.LoadProgramDetailsTask.control = TaskControl.STOP
+        m.RecordProgramTask.control = TaskControl.STOP
 
         m.gridData = createObject("roSGNode", "ContentNode")
         m.scheduleGrid.content = m.gridData
-
-        m.LoadChannelsTask.channels = []
-        m.LoadScheduleTask.schedule = []
-        m.LoadScheduleTask.channelIds = string.EMPTY
-
-        m.loadedChannels = {}
         m.channelIdList = []
         m.channelIndex = {}
 

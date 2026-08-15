@@ -5,6 +5,10 @@
     <field id="startTime" type="string" />
     <field id="endTime" type="string" />
     <field id="channelIds" type="string" />
-    <field id="schedule" type="array" />
+    <field id="userId" type="string" value="" />
+    <field id="requestId" type="integer" value="0" />
+    <field id="completedRequestId" type="integer" value="0" />
+    <!-- Root ContentNode containing one row per channel -->
+    <field id="schedule" type="node" alwaysNotify="true" />
   </interface>
 </component>

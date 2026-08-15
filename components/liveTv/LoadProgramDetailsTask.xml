@@ -5,6 +5,10 @@
     <field id="programId" type="string" />
     <field id="ChannelIndex" type="integer" />
     <field id="ProgramIndex" type="integer" />
-    <field id="programDetails" type="node" />
+    <field id="userId" type="string" value="" />
+    <field id="requestId" type="integer" value="0" />
+    <field id="completedRequestId" type="integer" value="0" />
+    <field id="retainJson" type="boolean" value="true" />
+    <field id="programDetails" type="node" alwaysNotify="true" />
   </interface>
 </component>

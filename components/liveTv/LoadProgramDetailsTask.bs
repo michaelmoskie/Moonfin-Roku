@@ -7,31 +7,37 @@ sub init()
 end sub
 
 sub loadProgramDetails()
-
-    channelIndex = m.top.ChannelIndex
-    programIndex = m.top.ProgramIndex
+    input = m.top.getFields()
+    requestId = input.requestId
+    channelIndex = input.ChannelIndex
+    programIndex = input.ProgramIndex
 
     params = {
-        UserId: m.global.session.user.id
+        UserId: input.userId
     }
 
-    url = Substitute("LiveTv/Programs/{0}", m.top.programId)
+    url = Substitute("LiveTv/Programs/{0}", input.programId)
 
     resp = APIRequest(url, params)
     data = getJson(resp)
 
     if data = invalid
-        m.top.programDetails = {}
+        m.top.completedRequestId = requestId
+        m.top.programDetails = invalid
         return
     end if
 
     program = createObject("roSGNode", "ScheduleProgramData")
-    program.json = data
+    if input.retainJson
+        program.json = data
+    else
+        program.callFunc("setFieldsFromJson", data)
+    end if
     program.channelIndex = channelIndex
     program.programIndex = programIndex
     program.fullyLoaded = true
     ' Are we currently recording this program?
-    if program.json.TimerId <> invalid and program.json.TimerId <> ""
+    if program.timerId <> ""
         ' This is needed here because the callee (onProgramDetailsLoaded) replaces the grid item with
         ' this newly created item from the server, without this, the red icon
         ' disappears when the user focuses on the program in question
@@ -39,6 +45,6 @@ sub loadProgramDetails()
     else
         program.hdSmallIconUrl = invalid
     end if
+    m.top.completedRequestId = requestId
     m.top.programDetails = program
-
 end sub

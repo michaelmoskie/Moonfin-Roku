@@ -6,52 +6,48 @@ sub init()
 end sub
 
 sub RecordOrCancelProgram()
-    if m.top.programDetails <> invalid
-        ' Are we setting up a recording or canceling one?
-        TimerId = invalid
-        if m.top.programDetails.json.TimerId <> invalid and m.top.programDetails.json.TimerId <> ""
-            TimerId = m.top.programDetails.json.TimerId
-        end if
+    input = m.top.getFields()
+    succeeded = false
 
-        if TimerId = invalid
-            ' Setting up a recording...
-            programId = m.top.programDetails.Id
+    if input.programId <> ""
+        existingTimerId = input.recordSeries ? input.seriesTimerId : input.timerId
+        if existingTimerId = ""
+            params = { programId: input.programId }
+            data = invalid
+            request = APIRequest("LiveTv/Timers/Defaults", params)
+            if isValid(request) then data = getJson(request)
 
-            ' Get Live TV default params from server...
-            url = "LiveTv/Timers/Defaults"
-            params = {
-                programId: programId
-            }
-
-            resp = APIRequest(url, params)
-            data = getJson(resp)
-
-            if data <> invalid
-                ' Create recording timer...
-                if m.top.recordSeries = true
-                    url = "LiveTv/SeriesTimers"
-                else
-                    url = "LiveTv/Timers"
-                end if
-                resp = APIRequest(url)
-                postJson(resp, FormatJson(data))
-                m.top.programDetails.hdSmallIconUrl = "pkg:/images/red.png"
-            else
-                ' Error msg to user?
+            if isValid(data)
+                url = input.recordSeries ? "LiveTv/SeriesTimers" : "LiveTv/Timers"
+                succeeded = sendRequest(APIRequest(url), "POST", FormatJson(data))
             end if
         else
-            ' Cancelling a recording...
-            if m.top.recordSeries = true
-                TimerId = m.top.programDetails.json.SeriesTimerId
-                url = Substitute("LiveTv/SeriesTimers/{0}", TimerId)
-            else
-                url = Substitute("LiveTv/Timers/{0}", TimerId)
-            end if
-            resp = APIRequest(url)
-            deleteVoid(resp)
-            m.top.programDetails.hdSmallIconUrl = invalid
+            url = input.recordSeries ? Substitute("LiveTv/SeriesTimers/{0}", existingTimerId) : Substitute("LiveTv/Timers/{0}", existingTimerId)
+            succeeded = sendRequest(APIRequest(url), "DELETE")
         end if
     end if
 
+    m.top.operationSucceeded = succeeded
     m.top.recordOperationDone = true
 end sub
+
+function sendRequest(request as object, method as string, body = "" as string) as boolean
+    if not isValid(request) then return false
+
+    port = createObject("roMessagePort")
+    request.setMessagePort(port)
+    request.AddHeader("Content-Type", "application/json")
+
+    if method = "POST"
+        request.AsyncPostFromString(body)
+    else
+        request.SetRequest(method)
+        request.AsyncGetToString()
+    end if
+
+    response = wait(30000, port)
+    if type(response) <> "roUrlEvent" then return false
+
+    responseCode = response.GetResponseCode()
+    return responseCode >= 200 and responseCode < 300
+end function
