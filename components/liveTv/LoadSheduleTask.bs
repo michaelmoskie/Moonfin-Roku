@@ -1,5 +1,4 @@
 import "pkg:/source/api/baserequest.bs"
-import "pkg:/source/api/Image.bs"
 import "pkg:/source/utils/config.bs"
 
 sub init()
@@ -11,7 +10,7 @@ sub loadSchedule()
     requestId = input.requestId
     results = createObject("roSGNode", "ContentNode")
     rowsByChannelId = {}
-    print "[LiveTVGuideTask] Loading schedule request "; requestId; " channels="; input.channelIds; " discover="; input.discoverPrograms; " limit="; input.limit; " window="; input.startTime; " -> "; input.endTime
+    print "[LiveTVGuideTask] Loading schedule request "; requestId; " channels="; input.channelIds; " window="; input.startTime; " -> "; input.endTime
 
     params = {
         UserId: input.userId,
@@ -20,17 +19,12 @@ sub loadSchedule()
         EnableImages: false,
         EnableTotalRecordCount: false,
         EnableUserData: false,
-        Fields: "ChannelInfo,ChannelImage",
         MaxStartDate: input.endTime,
         MinEndDate: input.startTime
     }
 
     if isValidAndNotEmpty(input.channelIds)
         params.ChannelIds = input.channelIds
-    end if
-
-    if input.discoverPrograms and input.limit > 0
-        params.Limit = input.limit
     end if
 
     url = "LiveTv/Programs"
@@ -56,17 +50,6 @@ sub loadSchedule()
         if not isValid(row)
             row = createObject("roSGNode", "ContentNode")
             row.id = channelId
-            if isValidAndNotEmpty(item.ChannelName)
-                row.title = item.ChannelName
-            else
-                row.title = tr("Channel")
-            end if
-            if isValidAndNotEmpty(item.ChannelPrimaryImageTag)
-                imgParams = { "maxHeight": 60, "Tag": item.ChannelPrimaryImageTag }
-                row.hdSmallIconUrl = ImageURL(channelId, "Primary", imgParams)
-                imgParams = { "maxHeight": 440, "maxWidth": 295, "Tag": item.ChannelPrimaryImageTag }
-                row.posterUrl = ImageURL(channelId, "Primary", imgParams)
-            end if
             rowsByChannelId[channelId] = row
             results.appendChild(row)
         end if

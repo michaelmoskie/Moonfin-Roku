@@ -10,8 +10,6 @@ sub init()
     m.channelScheduleBatchSize = 4
     m.channelSchedulePrefetchThreshold = 1
     m.scheduleWindowSeconds = 2 * 60 * 60
-    m.emptyPageProbeWindowSeconds = 24 * 60 * 60
-    m.programDiscoveryLimit = 12
     m.schedulePrefetchSeconds = 30 * 60
     m.guideRetentionBackSeconds = 30 * 60
     m.maxGuideProgramNodes = 150
@@ -21,16 +19,10 @@ sub init()
     m.activeScheduleRequestId = -1
     m.activeProgramDetailsRequestId = -1
     m.isLoadingScheduleWindow = false
-    m.scheduleBatchLoadPending = false
     m.nextChannelIndex = 0
     m.scheduleWindowChannelEndIndex = 0
     m.nextChannelPageStartIndex = 0
     m.totalChannelCount = 0
-    m.activeScheduleCanRemoveEmptyPage = false
-    m.activeScheduleIsProbe = false
-    m.activeScheduleIsDiscovery = false
-    m.hasRunProgramDiscovery = false
-    m.pendingProbeSchedule = invalid
     m.EPGLaunchCompleteSignaled = false
 
     m.scheduleGrid = m.top.findNode("scheduleGrid")
@@ -96,18 +88,12 @@ sub reloadGuide()
 
     m.guideGeneration++
     m.isLoadingScheduleWindow = false
-    m.scheduleBatchLoadPending = false
     m.activeScheduleRequestId = -1
     m.activeProgramDetailsRequestId = -1
     m.nextChannelIndex = 0
     m.scheduleWindowChannelEndIndex = 0
     m.nextChannelPageStartIndex = 0
     m.totalChannelCount = 0
-    m.activeScheduleCanRemoveEmptyPage = false
-    m.activeScheduleIsProbe = false
-    m.activeScheduleIsDiscovery = false
-    m.hasRunProgramDiscovery = false
-    m.pendingProbeSchedule = invalid
     m.pendingProgramDetails = invalid
     m.programDetailsDebounce.control = TimerControl.STOP
 
@@ -206,7 +192,7 @@ sub onChannelListLoaded()
     m.nextChannelPageStartIndex = serverChannelStartIndex + channels.count()
     print "[LiveTVGuide] Loaded channel page serverStart="; serverChannelStartIndex; " retainedStart="; channelStartIndex; " count="; channels.count(); " retainedRows="; m.gridData.getChildCount(); " total="; m.totalChannelCount
     if channelStartIndex = 0
-        startScheduleWindow(m.gridStartDate.ToISOString(), m.gridEndDate.ToISOString(), true, channelStartIndex, m.gridData.getChildCount(), true)
+        startScheduleWindow(m.gridStartDate.ToISOString(), m.gridEndDate.ToISOString(), true, channelStartIndex, m.gridData.getChildCount())
     else
         windowStartDate = createObject("roDateTime")
         windowStartSeconds = m.scheduleGrid.leftEdgeTargetTime
@@ -215,14 +201,13 @@ sub onChannelListLoaded()
         windowEndDate = createObject("roDateTime")
         windowEndDate.FromSeconds(windowStartDate.AsSeconds() + m.scheduleWindowSeconds)
         print "[LiveTVGuide] Scheduling new channel page only for visible window "; windowStartDate.ToISOString(); " -> "; windowEndDate.ToISOString()
-        startScheduleWindow(windowStartDate.ToISOString(), windowEndDate.ToISOString(), false, channelStartIndex, m.gridData.getChildCount(), true)
+        startScheduleWindow(windowStartDate.ToISOString(), windowEndDate.ToISOString(), false, channelStartIndex, m.gridData.getChildCount())
     end if
 end sub
 
-sub startScheduleWindow(startTime as string, endTime as string, isInitial as boolean, channelStartIndex = 0, channelEndIndex = -1, removeEmptyPage = false, isProbe = false)
+sub startScheduleWindow(startTime as string, endTime as string, isInitial as boolean, channelStartIndex = 0, channelEndIndex = -1)
     windowType = "prefetch"
     if isInitial then windowType = "initial"
-    if isProbe then windowType = windowType + " probe"
 
     m.scheduleWindowStartTime = startTime
     m.scheduleWindowEndTime = endTime
@@ -232,39 +217,8 @@ sub startScheduleWindow(startTime as string, endTime as string, isInitial as boo
         channelEndIndex = m.channelIdList.count()
     end if
     m.scheduleWindowChannelEndIndex = channelEndIndex
-    m.activeScheduleCanRemoveEmptyPage = removeEmptyPage
-    m.activeScheduleIsProbe = isProbe
-    m.activeScheduleIsDiscovery = false
     print "[LiveTVGuide] Starting "; windowType; " schedule window "; startTime; " -> "; endTime; " channels "; channelStartIndex; "-"; (channelEndIndex - 1); " retainedRows="; m.channelIdList.count()
     loadNextScheduleBatch()
-end sub
-
-sub startProgramDiscoveryWindow(startTime as string, endTime as string, isInitial as boolean)
-    m.nextScheduleRequestId++
-    m.activeScheduleRequestId = m.nextScheduleRequestId
-    m.activeScheduleGeneration = m.guideGeneration
-    m.activeBatchStartIndex = 0
-    m.activeBatchEndIndex = 0
-    m.scheduleWindowStartTime = startTime
-    m.scheduleWindowEndTime = endTime
-    m.currentScheduleWindowIsInitial = isInitial
-    m.isLoadingScheduleWindow = true
-    m.scheduleBatchLoadPending = false
-    m.activeScheduleCanRemoveEmptyPage = false
-    m.activeScheduleIsProbe = false
-    m.activeScheduleIsDiscovery = true
-    m.hasRunProgramDiscovery = true
-
-    print "[LiveTVGuide] Discovering guide channels from programs request "; m.activeScheduleRequestId; " limit="; m.programDiscoveryLimit; " window="; startTime; " -> "; endTime
-    m.LoadScheduleTask.setFields({
-        requestId: m.activeScheduleRequestId,
-        channelIds: "",
-        discoverPrograms: true,
-        limit: m.programDiscoveryLimit,
-        startTime: startTime,
-        endTime: endTime
-    })
-    m.LoadScheduleTask.control = TaskControl.RUN
 end sub
 
 sub loadNextScheduleBatch()
@@ -295,34 +249,16 @@ sub loadNextScheduleBatch()
     m.activeBatchStartIndex = m.nextChannelIndex
     m.activeBatchEndIndex = batchEndIndex
     m.isLoadingScheduleWindow = true
-    m.scheduleBatchLoadPending = false
 
     print "[LiveTVGuide] Loading schedule request "; m.activeScheduleRequestId; " generation="; m.activeScheduleGeneration; " retained channels "; m.activeBatchStartIndex; "-"; (batchEndIndex - 1); " queryCount="; channelIds.count(); " window="; m.scheduleWindowStartTime; " -> "; m.scheduleWindowEndTime
     m.LoadScheduleTask.setFields({
         requestId: m.activeScheduleRequestId,
         channelIds: channelIds.join(","),
-        discoverPrograms: false,
-        limit: 0,
         startTime: m.scheduleWindowStartTime,
         endTime: m.scheduleWindowEndTime
     })
     m.LoadScheduleTask.control = TaskControl.RUN
 end sub
-
-function createDiscoveredChannel(scheduleRow as object) as object
-    channel = createObject("roSGNode", "ChannelData")
-    channel.id = scheduleRow.id
-    channel.title = scheduleRow.title
-    channel.live = true
-    channel.Type = "TvChannel"
-    if isValidAndNotEmpty(scheduleRow.hdSmallIconUrl)
-        channel.hdSmallIconUrl = scheduleRow.hdSmallIconUrl
-    end if
-    if isValidAndNotEmpty(scheduleRow.posterUrl)
-        channel.posterUrl = scheduleRow.posterUrl
-    end if
-    return channel
-end function
 
 sub onScheduleLoaded()
     if not isStringEqual(m.state, TaskControl.RUN) then return
@@ -341,13 +277,6 @@ sub onScheduleLoaded()
     if isValid(scheduleRoot)
         for each scheduleRow in scheduleRoot.getChildren(-1, 0)
             channelIndex = m.channelIndex[scheduleRow.id]
-            if not isValid(channelIndex) and m.activeScheduleIsDiscovery
-                channel = createDiscoveredChannel(scheduleRow)
-                m.gridData.appendChild(channel)
-                rebuildChannelIndexes()
-                channelIndex = m.channelIndex[scheduleRow.id]
-                print "[LiveTVGuide] Discovered guide channel "; scheduleRow.id; " title="; scheduleRow.title
-            end if
             if not isValid(channelIndex)
                 print "[LiveTVGuide] Ignoring schedule row for unloaded channel "; scheduleRow.id
                 continue for
@@ -381,76 +310,14 @@ sub onScheduleLoaded()
 
     print "[LiveTVGuide] Schedule request "; m.activeScheduleRequestId; " appended "; appendedProgramCount; " programs"
     m.nextChannelIndex = m.activeBatchEndIndex
-    if appendedProgramCount > 0 and m.activeScheduleIsProbe
-        m.gridEndDate.FromISO8601String(m.scheduleWindowEndTime)
-        print "[LiveTVGuide] Probe found programs; guide end moved to "; m.scheduleWindowEndTime
-    end if
-    if appendedProgramCount > 0 and m.activeScheduleIsDiscovery
-        m.scheduleGrid.content = m.gridData
-        m.gridEndDate.FromISO8601String(m.scheduleWindowEndTime)
-        print "[LiveTVGuide] Program discovery found guide data; retainedRows="; m.gridData.getChildCount()
-    end if
     pruneGuideProgramsForMemory("schedule request " + m.activeScheduleRequestId.ToStr())
 
-    if appendedProgramCount = 0 and m.activeScheduleCanRemoveEmptyPage and not m.activeScheduleIsProbe
-        probeStartDate = createObject("roDateTime")
-        probeStartDate.FromSeconds(m.gridStartDate.AsSeconds())
-        probeEndDate = createObject("roDateTime")
-        probeEndDate.FromSeconds(probeStartDate.AsSeconds() + m.emptyPageProbeWindowSeconds)
-        print "[LiveTVGuide] Visible window had no programs; probing same channel page for "; m.emptyPageProbeWindowSeconds; " seconds"
-        if isStringEqual(m.LoadScheduleTask.state, TaskControl.RUN)
-            m.scheduleBatchLoadPending = true
-            m.pendingProbeSchedule = {
-                startTime: probeStartDate.ToISOString(),
-                endTime: probeEndDate.ToISOString(),
-                isInitial: m.currentScheduleWindowIsInitial,
-                channelStartIndex: m.activeBatchStartIndex,
-                channelEndIndex: m.activeBatchEndIndex
-            }
-        else
-            startScheduleWindow(probeStartDate.ToISOString(), probeEndDate.ToISOString(), m.currentScheduleWindowIsInitial, m.activeBatchStartIndex, m.activeBatchEndIndex, true, true)
-        end if
+    if m.nextChannelIndex >= m.scheduleWindowChannelEndIndex
+        finishScheduleWindow()
         return
     end if
 
-    removedEmptyPage = false
-    if appendedProgramCount = 0 and m.activeScheduleCanRemoveEmptyPage and not m.activeScheduleIsDiscovery and not m.hasRunProgramDiscovery
-        discoveryStartDate = createObject("roDateTime")
-        discoveryStartDate.FromSeconds(m.gridStartDate.AsSeconds())
-        discoveryEndDate = createObject("roDateTime")
-        discoveryEndDate.FromSeconds(discoveryStartDate.AsSeconds() + m.emptyPageProbeWindowSeconds)
-        print "[LiveTVGuide] Channel page probe found no programs; dropping rows "; m.activeBatchStartIndex; "-"; (m.activeBatchEndIndex - 1); " before discovery"
-        removeChannelRows(m.activeBatchStartIndex, m.activeBatchEndIndex)
-        print "[LiveTVGuide] Trying small program discovery query"
-        startProgramDiscoveryWindow(discoveryStartDate.ToISOString(), discoveryEndDate.ToISOString(), m.currentScheduleWindowIsInitial)
-        return
-    end if
-
-    if appendedProgramCount = 0 and m.activeScheduleCanRemoveEmptyPage
-        print "[LiveTVGuide] Dropping empty channel page rows "; m.activeBatchStartIndex; "-"; (m.activeBatchEndIndex - 1)
-        removeChannelRows(m.activeBatchStartIndex, m.activeBatchEndIndex)
-        removedEmptyPage = true
-    end if
-
-    if not m.currentScheduleWindowIsInitial or appendedProgramCount > 0
-        m.scheduleGrid.showLoadingDataFeedback = false
-    end if
-
-    if m.currentScheduleWindowIsInitial and appendedProgramCount > 0 and not m.EPGLaunchCompleteSignaled
-        finishInitialGuideLoad()
-    end if
-
-    if appendedProgramCount = 0 and not m.EPGLaunchCompleteSignaled and m.nextChannelPageStartIndex < m.totalChannelCount
-        print "[LiveTVGuide] Schedule page had no programs; loading next channel page from server start "; m.nextChannelPageStartIndex
-        if isStringEqual(m.LoadScheduleTask.state, TaskControl.RUN)
-            m.channelLoadPending = true
-        else
-            m.channelLoadPending = true
-            startPendingChannelLoad()
-        end if
-    else if appendedProgramCount = 0 and m.currentScheduleWindowIsInitial and not m.EPGLaunchCompleteSignaled and not removedEmptyPage
-        finishInitialGuideLoad()
-    end if
+    loadNextScheduleBatch()
 end sub
 
 sub onScheduleTaskStateChanged()
@@ -460,16 +327,7 @@ sub onScheduleTaskStateChanged()
         m.isLoadingScheduleWindow = false
     end if
 
-    if m.scheduleBatchLoadPending
-        m.scheduleBatchLoadPending = false
-        if isValid(m.pendingProbeSchedule)
-            pendingProbe = m.pendingProbeSchedule
-            m.pendingProbeSchedule = invalid
-            startScheduleWindow(pendingProbe.startTime, pendingProbe.endTime, pendingProbe.isInitial, pendingProbe.channelStartIndex, pendingProbe.channelEndIndex, true, true)
-        else
-            loadNextScheduleBatch()
-        end if
-    else if m.channelLoadPending
+    if m.channelLoadPending
         startPendingChannelLoad()
     end if
 end sub
@@ -553,40 +411,6 @@ function getFocusedChannelIndex() as integer
 
     return -1
 end function
-
-sub rebuildChannelIndexes()
-    m.channelIdList = []
-    m.channelIndex = {}
-
-    if not isValid(m.gridData) then return
-
-    channels = m.gridData.getChildren(-1, 0)
-    for index = 0 to channels.count() - 1
-        channel = channels[index]
-        if isValid(channel)
-            m.channelIndex[channel.Id] = index
-            m.channelIdList.push(channel.Id)
-        end if
-    end for
-end sub
-
-sub removeChannelRows(startIndex as integer, endIndex as integer)
-    if not isValid(m.gridData) then return
-
-    childCount = m.gridData.getChildCount()
-    if startIndex < 0 then startIndex = 0
-    if endIndex > childCount then endIndex = childCount
-    if startIndex >= endIndex then return
-
-    for index = endIndex - 1 to startIndex step -1
-        m.gridData.removeChildIndex(index)
-    end for
-
-    rebuildChannelIndexes()
-    m.nextChannelIndex = m.channelIdList.count()
-    m.scheduleWindowChannelEndIndex = m.channelIdList.count()
-    print "[LiveTVGuide] Retained channel rows after drop="; m.gridData.getChildCount()
-end sub
 
 sub pruneGuideProgramsForMemory(reason as string)
     if not isValid(m.gridData) then return
