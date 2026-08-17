@@ -152,9 +152,9 @@ sub optionsSet()
             if isValid(sortItem.Selected) and sortItem.Selected
                 m.selectedSortIndex = index
                 if isValid(sortItem.Ascending) and sortItem.Ascending = false
-                    m.top.sortAscending = 0
+                    m.top.sortAscending = false
                 else
-                    m.top.sortAscending = 1
+                    m.top.sortAscending = true
                 end if
             end if
             index = index + 1
@@ -162,7 +162,7 @@ sub optionsSet()
         m.menus[1].content = sortContent
         m.menus[1].checkedItem = m.selectedSortIndex
 
-        if m.top.sortAscending = 1
+        if m.top.sortAscending
             m.menus[1].focusedCheckedIconUri = m.global.constants.icons.ascending_black
             m.menus[1].checkedIconUri = m.global.constants.icons.ascending_white
         else
