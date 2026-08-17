@@ -1,4 +1,5 @@
 import "pkg:/source/api/baserequest.bs"
+import "pkg:/source/api/Image.bs"
 import "pkg:/source/utils/config.bs"
 
 sub init()
@@ -10,24 +11,35 @@ sub loadSchedule()
     requestId = input.requestId
     results = createObject("roSGNode", "ContentNode")
     rowsByChannelId = {}
+    print "[LiveTVGuideTask] Loading schedule request "; requestId; " channels="; input.channelIds; " discover="; input.discoverPrograms; " limit="; input.limit; " window="; input.startTime; " -> "; input.endTime
 
     params = {
         UserId: input.userId,
-        SortBy: "startDate",
+        SortBy: "StartDate",
+        SortOrder: "Ascending",
         EnableImages: false,
         EnableTotalRecordCount: false,
         EnableUserData: false,
-        channelIds: input.channelIds,
+        Fields: "ChannelInfo,ChannelImage",
         MaxStartDate: input.endTime,
         MinEndDate: input.startTime
     }
 
-    url = "LiveTv/Programs"
+    if isValidAndNotEmpty(input.channelIds)
+        params.ChannelIds = input.channelIds
+    end if
 
-    resp = APIRequest(url)
-    data = postJson(resp, FormatJson(params))
+    if input.discoverPrograms and input.limit > 0
+        params.Limit = input.limit
+    end if
+
+    url = "LiveTv/Programs"
+    print "[LiveTVGuideTask] Schedule request "; requestId; " query="; url; "?"; buildParams(params)
+
+    data = getJson(APIRequest(url, params))
 
     if not isValid(data) or not isValid(data.Items)
+        print "[LiveTVGuideTask] Schedule request "; requestId; " failed or returned invalid data"
         m.top.completedRequestId = requestId
         m.top.schedule = results
         return
@@ -35,10 +47,26 @@ sub loadSchedule()
 
     for each item in data.Items
         channelId = item.ChannelId
+        if not isValidAndNotEmpty(channelId)
+            print "[LiveTVGuideTask] Schedule request "; requestId; " skipped program without ChannelId program="; item.Id
+            continue for
+        end if
+
         row = rowsByChannelId[channelId]
         if not isValid(row)
             row = createObject("roSGNode", "ContentNode")
             row.id = channelId
+            if isValidAndNotEmpty(item.ChannelName)
+                row.title = item.ChannelName
+            else
+                row.title = tr("Channel")
+            end if
+            if isValidAndNotEmpty(item.ChannelPrimaryImageTag)
+                imgParams = { "maxHeight": 60, "Tag": item.ChannelPrimaryImageTag }
+                row.hdSmallIconUrl = ImageURL(channelId, "Primary", imgParams)
+                imgParams = { "maxHeight": 440, "maxWidth": 295, "Tag": item.ChannelPrimaryImageTag }
+                row.posterUrl = ImageURL(channelId, "Primary", imgParams)
+            end if
             rowsByChannelId[channelId] = row
             results.appendChild(row)
         end if
@@ -56,4 +84,5 @@ sub loadSchedule()
 
     m.top.completedRequestId = requestId
     m.top.schedule = results
+    print "[LiveTVGuideTask] Schedule request "; requestId; " returned "; data.Items.count(); " programs across "; results.getChildCount(); " rows"
 end sub

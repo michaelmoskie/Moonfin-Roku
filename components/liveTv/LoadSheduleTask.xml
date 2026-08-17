@@ -5,6 +5,8 @@
     <field id="startTime" type="string" />
     <field id="endTime" type="string" />
     <field id="channelIds" type="string" />
+    <field id="discoverPrograms" type="boolean" value="false" />
+    <field id="limit" type="integer" value="0" />
     <field id="userId" type="string" value="" />
     <field id="requestId" type="integer" value="0" />
     <field id="completedRequestId" type="integer" value="0" />

@@ -11,6 +11,7 @@ sub loadProgramDetails()
     requestId = input.requestId
     channelIndex = input.ChannelIndex
     programIndex = input.ProgramIndex
+    print "[LiveTVGuideTask] Loading program details request "; requestId; " program="; input.programId; " channelIndex="; channelIndex; " programIndex="; programIndex
 
     params = {
         UserId: input.userId
@@ -22,6 +23,7 @@ sub loadProgramDetails()
     data = getJson(resp)
 
     if data = invalid
+        print "[LiveTVGuideTask] Program details request "; requestId; " failed or returned invalid data"
         m.top.completedRequestId = requestId
         m.top.programDetails = invalid
         return
@@ -47,4 +49,5 @@ sub loadProgramDetails()
     end if
     m.top.completedRequestId = requestId
     m.top.programDetails = program
+    print "[LiveTVGuideTask] Program details request "; requestId; " returned program="; program.Id
 end sub

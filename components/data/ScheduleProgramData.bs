@@ -30,6 +30,11 @@ sub setFieldsFromJson(json as object)
     m.top.startDate = isValid(json.StartDate) ? json.StartDate : ""
     m.top.endDate = isValid(json.EndDate) ? json.EndDate : ""
     m.top.channelId = isValid(json.ChannelId) ? json.ChannelId : ""
+    m.top.channelName = isValid(json.ChannelName) ? json.ChannelName : ""
+    if isValid(json.ChannelPrimaryImageTag) and isValid(json.ChannelId)
+        imgParams = { "maxHeight": 60, "Tag": json.ChannelPrimaryImageTag }
+        m.top.channelLogoUri = ImageURL(json.ChannelId, "Primary", imgParams)
+    end if
     m.top.timerId = isValid(json.TimerId) ? json.TimerId : ""
     m.top.seriesTimerId = isValid(json.SeriesTimerId) ? json.SeriesTimerId : ""
     m.top.isSeries = isValid(json.IsSeries) and json.IsSeries = true
