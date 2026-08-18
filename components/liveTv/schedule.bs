@@ -340,7 +340,10 @@ sub finishScheduleWindow()
 
     pruneGuideProgramsForMemory("schedule window complete")
     print "[LiveTVGuide] Finished schedule window initial="; wasInitial; " end="; m.scheduleWindowEndTime
-    if wasInitial then finishInitialGuideLoad()
+    if wasInitial
+        finishInitialGuideLoad()
+        return
+    end if
     maybeExtendScheduleWindow()
 end sub
 
@@ -360,20 +363,23 @@ sub maybeExtendScheduleWindow()
     if not isStringEqual(m.state, TaskControl.RUN) then return
     if m.isLoadingScheduleWindow then return
     if m.channelIdList.count() = 0 then return
+    leftEdgeTargetTime = m.scheduleGrid.leftEdgeTargetTime
+    if not isValid(leftEdgeTargetTime) then return
+    if leftEdgeTargetTime < m.gridStartDate.AsSeconds() then return
     pruneGuideProgramsForMemory("horizontal scroll")
     loadedProgramCount = countLoadedGuidePrograms()
     if loadedProgramCount >= m.maxGuideProgramNodes
         print "[LiveTVGuide] Skipping schedule prefetch; retained program count="; loadedProgramCount; " max="; m.maxGuideProgramNodes
         return
     end if
-    if m.scheduleGrid.leftEdgeTargetTime + m.schedulePrefetchSeconds <= m.gridEndDate.AsSeconds() then return
+    if leftEdgeTargetTime + m.schedulePrefetchSeconds <= m.gridEndDate.AsSeconds() then return
 
     nextStartDate = createObject("roDateTime")
     nextStartDate.FromSeconds(m.gridEndDate.AsSeconds())
     nextEndDate = createObject("roDateTime")
     nextEndDate.FromSeconds(m.gridEndDate.AsSeconds() + m.scheduleWindowSeconds)
     m.gridEndDate.FromSeconds(nextEndDate.AsSeconds())
-    print "[LiveTVGuide] Prefetching next schedule window after left edge "; m.scheduleGrid.leftEdgeTargetTime
+    print "[LiveTVGuide] Prefetching next schedule window after left edge "; leftEdgeTargetTime
     focusedChannelIndex = getFocusedChannelIndex()
     channelStartIndex = focusedChannelIndex
     if channelStartIndex < 0 then channelStartIndex = 0
@@ -417,6 +423,10 @@ sub pruneGuideProgramsForMemory(reason as string)
 
     leftEdgeTargetTime = m.scheduleGrid.leftEdgeTargetTime
     if not isValid(leftEdgeTargetTime) then leftEdgeTargetTime = m.gridStartDate.AsSeconds()
+    if leftEdgeTargetTime > m.gridEndDate.AsSeconds()
+        print "[LiveTVGuide] Skipping prune after "; reason; "; leftEdgeTargetTime="; leftEdgeTargetTime; " is beyond loaded guide end="; m.gridEndDate.AsSeconds()
+        return
+    end if
     pruneBefore = leftEdgeTargetTime - m.guideRetentionBackSeconds
     focusedChannelIndex = getFocusedChannelIndex()
     totalPrograms = 0
