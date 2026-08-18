@@ -3,6 +3,7 @@
 <component name="LoadProgramDetailsTask" extends="Task">
   <interface>
     <field id="programId" type="string" />
+    <field id="channelId" type="string" value="" />
     <field id="ChannelIndex" type="integer" />
     <field id="ProgramIndex" type="integer" />
     <field id="userId" type="string" value="" />

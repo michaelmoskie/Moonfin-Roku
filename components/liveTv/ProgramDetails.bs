@@ -154,6 +154,20 @@ sub channelUpdated()
     end if
 end sub
 
+sub clearProgramFields()
+    m.programName.text = ""
+    m.episodeTitle.text = ""
+    m.episodeTitle.visible = false
+    m.episodeNumber.text = ""
+    m.overview.text = ""
+    m.broadcastDetails.text = ""
+    m.duration.text = ""
+    m.image.uri = string.EMPTY
+    m.episodeDetailsGroup.removeChildrenIndex(m.episodeDetailsGroup.getChildCount(), 0)
+    updateLabels()
+    m.recordSeriesButton.visible = false
+end sub
+
 sub programUpdated()
 
     m.top.watchSelectedChannel = false
@@ -164,6 +178,7 @@ sub programUpdated()
 
     ' If no program selected, hide details view
     if prog = invalid
+        clearProgramFields()
         channelUpdated()
         m.detailsView.visible = "false"
         m.noInfoView.visible = "true"

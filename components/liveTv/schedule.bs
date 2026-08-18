@@ -505,11 +505,20 @@ sub onProgramFocused()
     m.top.focusedChannel = channel
 
     if not isValid(channel) or channel.getChildCount() = 0
+        m.pendingProgramDetails = invalid
+        m.programDetailsDebounce.control = TimerControl.STOP
         m.detailsPane.programDetails = invalid
         return
     end if
 
     program = channel.getChild(focusDetails.focusIndex)
+    if isValid(program) and isValidAndNotEmpty(program.channelId) and program.channelId <> channel.Id
+        print "[LiveTVGuide] Ignoring focused program from different channel row="; channel.Id; " program="; program.channelId
+        m.pendingProgramDetails = invalid
+        m.programDetailsDebounce.control = TimerControl.STOP
+        m.detailsPane.programDetails = invalid
+        return
+    end if
     m.detailsPane.programDetails = program
     if not isValid(program) or program.fullyLoaded
         m.pendingProgramDetails = invalid
@@ -519,6 +528,7 @@ sub onProgramFocused()
 
     m.pendingProgramDetails = {
         programId: program.Id,
+        channelId: channel.Id,
         channelIndex: focusDetails.focusChannelIndex,
         programIndex: focusDetails.focusIndex,
         generation: m.guideGeneration
@@ -535,6 +545,11 @@ sub requestPendingProgramDetails()
 
     channel = m.gridData.getChild(pending.channelIndex)
     if not isValid(channel) then return
+    if isValidAndNotEmpty(pending.channelId) and channel.Id <> pending.channelId
+        print "[LiveTVGuide] Skipping program details request for moved channel expected="; pending.channelId; " actual="; channel.Id
+        m.pendingProgramDetails = invalid
+        return
+    end if
     program = channel.getChild(pending.programIndex)
     if not isValid(program) or program.Id <> pending.programId or program.fullyLoaded
         m.pendingProgramDetails = invalid
@@ -548,6 +563,7 @@ sub requestPendingProgramDetails()
     m.LoadProgramDetailsTask.setFields({
         requestId: m.activeProgramDetailsRequestId,
         programId: pending.programId,
+        channelId: pending.channelId,
         channelIndex: pending.channelIndex,
         programIndex: pending.programIndex
     })
@@ -583,9 +599,17 @@ sub onProgramDetailsLoaded()
         print "[LiveTVGuide] Program details request "; m.activeProgramDetailsRequestId; " has invalid channel index "; program.channelIndex
         return
     end if
+    if isValidAndNotEmpty(program.channelId) and channel.Id <> program.channelId
+        print "[LiveTVGuide] Program details request "; m.activeProgramDetailsRequestId; " channel mismatch expected row="; channel.Id; " actual program="; program.channelId
+        return
+    end if
     existingProgram = channel.getChild(program.programIndex)
     if not isValid(existingProgram) or existingProgram.Id <> program.Id
         print "[LiveTVGuide] Program details request "; m.activeProgramDetailsRequestId; " no longer matches focused grid item"
+        return
+    end if
+    if isValidAndNotEmpty(existingProgram.channelId) and existingProgram.channelId <> channel.Id
+        print "[LiveTVGuide] Program details request "; m.activeProgramDetailsRequestId; " existing program channel mismatch row="; channel.Id; " program="; existingProgram.channelId
         return
     end if
 
@@ -597,9 +621,12 @@ sub onProgramDetailsLoaded()
 
     focusDetails = m.scheduleGrid.programFocusedDetails
     if isValid(focusDetails) and focusDetails.focusChannelIndex = program.channelIndex and focusDetails.focusIndex = program.programIndex
-        m.detailsPane.programDetails = program
+        focusedChannel = m.gridData.getChild(focusDetails.focusChannelIndex)
+        if isValid(focusedChannel) and focusedChannel.Id = channel.Id
+            m.detailsPane.programDetails = program
+        end if
     end if
-    print "[LiveTVGuide] Program details request "; m.activeProgramDetailsRequestId; " loaded program="; program.Id
+    print "[LiveTVGuide] Program details request "; m.activeProgramDetailsRequestId; " loaded program="; program.Id; " channel="; channel.Id
     m.scheduleGrid.showLoadingDataFeedback = false
 end sub
 
@@ -688,6 +715,7 @@ sub onRecordOperationDone()
     program.fullyLoaded = false
     m.pendingProgramDetails = {
         programId: program.Id,
+        channelId: channel.Id,
         channelIndex: focusDetails.focusChannelIndex,
         programIndex: focusDetails.focusIndex,
         generation: m.guideGeneration

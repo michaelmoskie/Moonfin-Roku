@@ -11,7 +11,7 @@ sub loadProgramDetails()
     requestId = input.requestId
     channelIndex = input.ChannelIndex
     programIndex = input.ProgramIndex
-    print "[LiveTVGuideTask] Loading program details request "; requestId; " program="; input.programId; " channelIndex="; channelIndex; " programIndex="; programIndex
+    print "[LiveTVGuideTask] Loading program details request "; requestId; " program="; input.programId; " channel="; input.channelId; " channelIndex="; channelIndex; " programIndex="; programIndex
 
     params = {
         UserId: input.userId
@@ -29,11 +29,21 @@ sub loadProgramDetails()
         return
     end if
 
+    if isValidAndNotEmpty(input.channelId) and isValidAndNotEmpty(data.ChannelId) and data.ChannelId <> input.channelId
+        print "[LiveTVGuideTask] Program details request "; requestId; " returned channel mismatch expected="; input.channelId; " actual="; data.ChannelId
+        m.top.completedRequestId = requestId
+        m.top.programDetails = invalid
+        return
+    end if
+
     program = createObject("roSGNode", "ScheduleProgramData")
     if input.retainJson
         program.json = data
     else
         program.callFunc("setFieldsFromJson", data)
+    end if
+    if isValidAndNotEmpty(input.channelId) and not isValidAndNotEmpty(program.channelId)
+        program.channelId = input.channelId
     end if
     program.channelIndex = channelIndex
     program.programIndex = programIndex
