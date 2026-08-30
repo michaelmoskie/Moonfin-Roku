@@ -7,31 +7,49 @@ sub init()
 end sub
 
 sub loadProgramDetails()
-
-    channelIndex = m.top.ChannelIndex
-    programIndex = m.top.ProgramIndex
+    input = m.top.getFields()
+    requestId = input.requestId
+    channelIndex = input.ChannelIndex
+    programIndex = input.ProgramIndex
+    print "[LiveTVGuideTask] Loading program details request "; requestId; " program="; input.programId; " channel="; input.channelId; " channelIndex="; channelIndex; " programIndex="; programIndex
 
     params = {
-        UserId: m.global.session.user.id
+        UserId: input.userId
     }
 
-    url = Substitute("LiveTv/Programs/{0}", m.top.programId)
+    url = Substitute("LiveTv/Programs/{0}", input.programId)
 
     resp = APIRequest(url, params)
     data = getJson(resp)
 
     if data = invalid
-        m.top.programDetails = {}
+        print "[LiveTVGuideTask] Program details request "; requestId; " failed or returned invalid data"
+        m.top.completedRequestId = requestId
+        m.top.programDetails = invalid
+        return
+    end if
+
+    if isValidAndNotEmpty(input.channelId) and isValidAndNotEmpty(data.ChannelId) and data.ChannelId <> input.channelId
+        print "[LiveTVGuideTask] Program details request "; requestId; " returned channel mismatch expected="; input.channelId; " actual="; data.ChannelId
+        m.top.completedRequestId = requestId
+        m.top.programDetails = invalid
         return
     end if
 
     program = createObject("roSGNode", "ScheduleProgramData")
-    program.json = data
+    if input.retainJson
+        program.json = data
+    else
+        program.callFunc("setFieldsFromJson", data)
+    end if
+    if isValidAndNotEmpty(input.channelId) and not isValidAndNotEmpty(program.channelId)
+        program.channelId = input.channelId
+    end if
     program.channelIndex = channelIndex
     program.programIndex = programIndex
     program.fullyLoaded = true
     ' Are we currently recording this program?
-    if program.json.TimerId <> invalid and program.json.TimerId <> ""
+    if program.timerId <> ""
         ' This is needed here because the callee (onProgramDetailsLoaded) replaces the grid item with
         ' this newly created item from the server, without this, the red icon
         ' disappears when the user focuses on the program in question
@@ -39,6 +57,7 @@ sub loadProgramDetails()
     else
         program.hdSmallIconUrl = invalid
     end if
+    m.top.completedRequestId = requestId
     m.top.programDetails = program
-
+    print "[LiveTVGuideTask] Program details request "; requestId; " returned program="; program.Id
 end sub

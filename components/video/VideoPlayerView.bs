@@ -33,6 +33,7 @@ sub init()
     m.subtitleOffset = 0
 
     m.LoadProgramDetailsTask = createObject("roSGNode", "LoadProgramDetailsTask")
+    m.LoadProgramDetailsTask.userId = m.global.session.user.id
     m.LoadProgramDetailsTask.observeField("programDetails", "onProgramDetailsLoaded")
 
     activeNav = getActiveNav(m.top.getScene())

@@ -9,7 +9,12 @@
     <field id="sortAscending" type="boolean" value="true" />
     <field id="nameStartsWith" type="string" value="" />
     <field id="recursive" type="boolean" value="true" />
-    <!-- Total records available from server-->
-    <field id="channels" type="array" />
+    <field id="userId" type="string" value="" />
+    <field id="startIndex" type="integer" value="0" />
+    <field id="limit" type="integer" value="4" />
+    <field id="requestId" type="integer" value="0" />
+    <field id="completedRequestId" type="integer" value="0" />
+    <!-- Root ContentNode containing all returned channels -->
+    <field id="channels" type="node" alwaysNotify="true" />
   </interface>
 </component>

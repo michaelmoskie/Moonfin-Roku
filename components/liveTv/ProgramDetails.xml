@@ -5,7 +5,7 @@
 
         <!-- Selected Item Details -->
         <maskGroup id="backgroundMask" maskUri="pkg:/images/backgroundmask.png" translation="[1320, 150]" maskSize="[500,375]">
-            <Poster id="image" height="375" width="500" loadDisplayMode="scaleToFit" />
+            <Poster id="image" height="375" width="500" loadWidth="500" loadHeight="375" loadDisplayMode="scaleToFit" />
         </maskGroup>
 
         <Poster id="favorite" translation="[1335, 165]" uri="pkg:/images/icons/favorite_selected.png" visible="false" />

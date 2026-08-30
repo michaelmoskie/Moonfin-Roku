@@ -6,45 +6,66 @@ sub init()
 end sub
 
 sub loadSchedule()
-
-    results = []
+    input = m.top.getFields()
+    requestId = input.requestId
+    results = createObject("roSGNode", "ContentNode")
+    rowsByChannelId = {}
+    print "[LiveTVGuideTask] Loading schedule request "; requestId; " channels="; input.channelIds; " window="; input.startTime; " -> "; input.endTime
 
     params = {
-        UserId: m.global.session.user.id,
-        SortBy: "startDate",
+        UserId: input.userId,
+        SortBy: "StartDate",
+        SortOrder: "Ascending",
         EnableImages: false,
         EnableTotalRecordCount: false,
         EnableUserData: false,
-        channelIds: m.top.channelIds,
-        MaxStartDate: m.top.endTime,
-        MinEndDate: m.top.startTime
+        MaxStartDate: input.endTime,
+        MinEndDate: input.startTime
     }
 
+    if isValidAndNotEmpty(input.channelIds)
+        params.ChannelIds = input.channelIds
+    end if
+
     url = "LiveTv/Programs"
+    print "[LiveTVGuideTask] Schedule request "; requestId; " query="; url; "?"; buildParams(params)
 
-    resp = APIRequest(url)
-    data = postJson(resp, FormatJson(params))
+    data = getJson(APIRequest(url, params))
 
-    if data = invalid
+    if not isValid(data) or not isValid(data.Items)
+        print "[LiveTVGuideTask] Schedule request "; requestId; " failed or returned invalid data"
+        m.top.completedRequestId = requestId
         m.top.schedule = results
         return
     end if
 
-    results = []
-
     for each item in data.Items
+        channelId = item.ChannelId
+        if not isValidAndNotEmpty(channelId)
+            print "[LiveTVGuideTask] Schedule request "; requestId; " skipped program without ChannelId program="; item.Id
+            continue for
+        end if
+
+        row = rowsByChannelId[channelId]
+        if not isValid(row)
+            row = createObject("roSGNode", "ContentNode")
+            row.id = channelId
+            rowsByChannelId[channelId] = row
+            results.appendChild(row)
+        end if
+
         program = createObject("roSGNode", "ScheduleProgramData")
-        program.json = item
+        program.callFunc("setFieldsFromJson", item)
         ' Are we currently recording this program?
-        if program.json.TimerId <> invalid and program.json.TimerId <> ""
+        if program.timerId <> ""
             program.hdSmallIconUrl = "pkg:/images/red.png"
         else
             program.hdSmallIconUrl = invalid
         end if
-        results.push(program)
+        row.appendChild(program)
     end for
 
-
+    m.top.completedRequestId = requestId
     m.top.schedule = results
-
+    print "[LiveTVGuideTask] Schedule request "; requestId; " returned "; data.Items.count(); " programs across "; results.getChildCount(); " rows"
 end sub

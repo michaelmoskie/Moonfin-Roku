@@ -1,5 +1,4 @@
 import "pkg:/source/api/baserequest.bs"
-import "pkg:/source/api/sdk.bs"
 import "pkg:/source/utils/config.bs"
 
 sub init()
@@ -9,64 +8,71 @@ sub init()
 end sub
 
 sub loadChannels()
+    input = m.top.getFields()
+    requestId = input.requestId
+    results = createObject("roSGNode", "ContentNode")
 
-    m.top.totalRecordCount = 0
-    results = []
+    sort_field = input.sortField
+    print "[LiveTVGuideTask] Loading channels request "; requestId; " start="; input.startIndex; " limit="; input.limit; " filter="; input.filter; " search="; input.searchTerm; " sort="; sort_field
 
-    sort_field = m.top.sortField
-
-    if m.top.sortAscending = true
+    if input.sortAscending = true
         sort_order = "Ascending"
     else
         sort_order = "Descending"
     end if
 
     params = {
-        includeItemTypes: "LiveTvChannel",
         SortBy: sort_field,
         SortOrder: sort_order,
-        UserId: m.global.session.user.id,
+        UserId: input.userId,
         EnableFavoriteSorting: true,
         EnableUserData: false,
         AddCurrentProgram: false,
-        recursive: true
+        recursive: true,
+        StartIndex: input.startIndex,
+        Limit: input.limit
     }
 
     ' Handle special case when getting names starting with numeral
-    if m.top.NameStartsWith <> ""
-        if m.top.NameStartsWith = "#"
+    if input.NameStartsWith <> ""
+        if input.NameStartsWith = "#"
             params.searchterm = "A"
         else
-            params.searchterm = m.top.nameStartsWith
+            params.searchterm = input.nameStartsWith
         end if
     end if
 
     'Append voice search when there is text
-    if m.top.searchTerm <> ""
-        params.searchTerm = m.top.searchTerm
+    if input.searchTerm <> ""
+        params.searchTerm = input.searchTerm
     end if
 
 
-    if m.top.filter = "Favorites"
+    if input.filter = "Favorites"
         params.append({ isFavorite: true })
     end if
 
     ' Make API request with timeout handling
-    data = api.items.Get(params)
+    data = getJson(APIRequest("LiveTv/Channels", params))
 
     ' Check if API call timed out or failed
-    if not isValid(data) or not isValid(data.TotalRecordCount)
-        ' API request failed or timed out
+    if not isValid(data) or not isValid(data.TotalRecordCount) or not isValid(data.Items)
+        print "[LiveTVGuideTask] Channels request "; requestId; " failed or returned invalid data"
+        m.top.totalRecordCount = 0
+        m.top.completedRequestId = requestId
         m.top.channels = results
         return
     end if
 
+    returnedCount = data.Items.count()
     m.top.totalRecordCount = data.TotalRecordCount
 
     for each item in data.Items
         channel = createObject("roSGNode", "ChannelData")
         channel.json = item
-        results.push(channel)
+        results.appendChild(channel)
     end for
+    m.top.completedRequestId = requestId
+    print "[LiveTVGuideTask] Channels request "; requestId; " returned "; returnedCount; " of "; data.TotalRecordCount; " channels"
     m.top.channels = results
 end sub

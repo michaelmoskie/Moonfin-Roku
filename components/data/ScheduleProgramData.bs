@@ -3,7 +3,11 @@ import "pkg:/source/api/Image.bs"
 import "pkg:/source/utils/config.bs"
 
 sub setFields()
-    json = m.top.json
+    setFieldsFromJson(m.top.json)
+end sub
+
+sub setFieldsFromJson(json as object)
+    if not isValid(json) then return
 
     if isChainValid(json, "StartDate")
         startDate = createObject("roDateTime")
@@ -17,15 +21,23 @@ sub setFields()
         m.top.PlayDuration = endDate.AsSeconds() - m.top.PlayStart
     end if
 
-    m.top.Title = json.Name
-    m.top.Id = json.Id
-    m.top.Description = json.overview
-    m.top.EpisodeTitle = json.EpisodeTitle
-    m.top.isLive = json.isLive
-    m.top.isRepeat = json.isRepeat
-    m.top.startDate = json.startDate
-    m.top.endDate = json.endDate
-    m.top.channelId = json.channelId
+    m.top.Title = isValid(json.Name) ? json.Name : ""
+    m.top.Id = isValid(json.Id) ? json.Id : ""
+    m.top.Description = isValid(json.Overview) ? json.Overview : ""
+    m.top.EpisodeTitle = isValid(json.EpisodeTitle) ? json.EpisodeTitle : ""
+    m.top.isLive = isValid(json.IsLive) and json.IsLive = true
+    m.top.isRepeat = isValid(json.IsRepeat) and json.IsRepeat = true
+    m.top.startDate = isValid(json.StartDate) ? json.StartDate : ""
+    m.top.endDate = isValid(json.EndDate) ? json.EndDate : ""
+    m.top.channelId = isValid(json.ChannelId) ? json.ChannelId : ""
+    m.top.channelName = isValid(json.ChannelName) ? json.ChannelName : ""
+    if isValid(json.ChannelPrimaryImageTag) and isValid(json.ChannelId)
+        imgParams = { "maxHeight": 60, "Tag": json.ChannelPrimaryImageTag }
+        m.top.channelLogoUri = ImageURL(json.ChannelId, "Primary", imgParams)
+    end if
+    m.top.timerId = isValid(json.TimerId) ? json.TimerId : ""
+    m.top.seriesTimerId = isValid(json.SeriesTimerId) ? json.SeriesTimerId : ""
+    m.top.isSeries = isValid(json.IsSeries) and json.IsSeries = true
 
     if json.IsSeries <> invalid and json.IsSeries = true
         if json.IndexNumber <> invalid
@@ -37,16 +49,10 @@ sub setFields()
         end if
     end if
 
-    setPoster()
-end sub
-
-sub setPoster()
     if m.top.image <> invalid
         m.top.posterURL = m.top.image.url
-    else
-        if m.top.json.ImageTags <> invalid and m.top.json.ImageTags.Thumb <> invalid
-            imgParams = { "maxHeight": 500, "maxWidth": 500, "Tag": m.top.json.ImageTags.Thumb }
-            m.top.posterURL = ImageURL(m.top.json.id, "Thumb", imgParams)
-        end if
+    else if isValid(json.ImageTags) and isValid(json.ImageTags.Thumb)
+        imgParams = { "maxHeight": 375, "maxWidth": 500, "Tag": json.ImageTags.Thumb }
+        m.top.posterURL = ImageURL(json.id, "Thumb", imgParams)
     end if
 end sub

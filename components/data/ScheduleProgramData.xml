@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <component name="ScheduleProgramData" extends="JFContentItem">
   <interface>
+    <function name="setFieldsFromJson" />
     <field id="fullyLoaded" type="boolean" value="false" />
     <field id="channelIndex" type="integer" />
     <field id="programIndex" type="integer" />
@@ -14,5 +15,8 @@
     <field id="channelId" type="string" />
     <field id="channelLogoUri" type="string" />
     <field id="channelName" type="string" />
+    <field id="timerId" type="string" value="" />
+    <field id="seriesTimerId" type="string" value="" />
+    <field id="isSeries" type="boolean" value="false" />
   </interface>
 </component>
